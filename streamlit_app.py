@@ -207,7 +207,14 @@ def simple_trend_state(df: pd.DataFrame):
 
 
 def ask_openai_summary(text_prompt: str) -> str:
-    api_key = os.environ.get('OPENAI_API_KEY') or (st.secrets.get('OPENAI_API_KEY') if hasattr(st, 'secrets') else None)
+    # Safely obtain API key from env or Streamlit secrets (safe if no secrets present)
+    api_key = os.environ.get('OPENAI_API_KEY')
+    if not api_key:
+        try:
+            if hasattr(st, 'secrets'):
+                api_key = st.secrets.get('OPENAI_API_KEY')
+        except Exception:
+            api_key = None
     if not api_key:
         return '未检测到 OpenAI API Key，无法生成文字分析。如需启用，请将环境变量 OPENAI_API_KEY 设置到系统或通过 Streamlit secrets。'
     if openai is None:
