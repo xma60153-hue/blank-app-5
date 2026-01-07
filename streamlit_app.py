@@ -140,12 +140,21 @@ def plot_scatter(df: pd.DataFrame):
     col1, col2 = st.columns(2)
     with col1:
         st.subheader('成交量 vs 收盘价')
-        fig = px.scatter(df2, x='Volume', y='Close', trendline='ols', labels={'Volume': '成交量', 'Close': '收盘价'})
+        try:
+            fig = px.scatter(df2, x='Volume', y='Close', trendline='ols', labels={'Volume': '成交量', 'Close': '收盘价'})
+        except Exception as e:
+            # most likely statsmodels missing; fallback without trendline
+            fig = px.scatter(df2, x='Volume', y='Close', labels={'Volume': '成交量', 'Close': '收盘价'})
+            st.info('回归线不可用（缺少 statsmodels），已显示无回归线的散点图。')
         st.plotly_chart(fig, use_container_width=True)
         st.write(f'Pearson 相关系数: {c1:.4f}')
     with col2:
         st.subheader('成交量 vs 日收益率')
-        fig = px.scatter(df2, x='Volume', y='Return', trendline='ols', labels={'Volume': '成交量', 'Return': '日收益率'})
+        try:
+            fig = px.scatter(df2, x='Volume', y='Return', trendline='ols', labels={'Volume': '成交量', 'Return': '日收益率'})
+        except Exception as e:
+            fig = px.scatter(df2, x='Volume', y='Return', labels={'Volume': '成交量', 'Return': '日收益率'})
+            st.info('回归线不可用（缺少 statsmodels），已显示无回归线的散点图。')
         st.plotly_chart(fig, use_container_width=True)
         st.write(f'Pearson 相关系数: {c2:.4f}')
 
