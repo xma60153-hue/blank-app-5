@@ -22,6 +22,9 @@ def fetch_data(ticker: str, start: date, end: date) -> pd.DataFrame:
     df = yf.download(ticker, start=start, end=end)
     if df.empty:
         return df
+    # yfinance may return a MultiIndex columns (Price, Ticker); flatten to first level
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
     df = df[['Open', 'High', 'Low', 'Close', 'Volume']].copy()
     df.index = pd.to_datetime(df.index)
     df.sort_index(inplace=True)
