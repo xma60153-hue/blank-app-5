@@ -20,12 +20,18 @@ st.set_page_config(page_title="量价分析器", layout="wide")
 @st.cache_data
 def fetch_data(ticker: str, start: date, end: date) -> pd.DataFrame:
     df = yf.download(ticker, start=start, end=end)
-    if df.empty:
-        return df
+    # Ensure we always return a DataFrame (avoid returning None)
+    if df is None:
+        return pd.DataFrame(columns=['Open', 'High', 'Low', 'Close', 'Volume'])
     # yfinance may return a MultiIndex columns (Price, Ticker); flatten to first level
     if isinstance(df.columns, pd.MultiIndex):
+        df = df.copy()
         df.columns = df.columns.get_level_values(0)
-    df = df[['Open', 'High', 'Low', 'Close', 'Volume']].copy()
+    # ensure required columns exist
+    required = ['Open', 'High', 'Low', 'Close', 'Volume']
+    if not set(required).issubset(df.columns):
+        return pd.DataFrame(columns=required)
+    df = df[required].copy()
     df.index = pd.to_datetime(df.index)
     df.sort_index(inplace=True)
     df['Return'] = df['Close'].pct_change()
@@ -33,23 +39,42 @@ def fetch_data(ticker: str, start: date, end: date) -> pd.DataFrame:
 
 
 def compute_obv(df: pd.DataFrame) -> pd.Series:
+    # guard against None/empty and MultiIndex columns
+    if df is None or df.empty:
+        return pd.Series(dtype='int64')
+    if isinstance(df.columns, pd.MultiIndex):
+        df = df.copy()
+        df.columns = df.columns.get_level_values(0)
+    close = df['Close'].astype(float)
+    vol = df['Volume'].astype(float)
     obv = [0]
-    for i in range(1, len(df)):
-        if df['Close'].iat[i] > df['Close'].iat[i - 1]:
-            obv.append(obv[-1] + df['Volume'].iat[i])
-        elif df['Close'].iat[i] < df['Close'].iat[i - 1]:
-            obv.append(obv[-1] - df['Volume'].iat[i])
+    for i in range(1, len(close)):
+        # skip if close is NaN
+        if pd.isna(close.iat[i]) or pd.isna(close.iat[i - 1]):
+            obv.append(obv[-1])
+            continue
+        if close.iat[i] > close.iat[i - 1]:
+            obv.append(obv[-1] + int(vol.iat[i]))
+        elif close.iat[i] < close.iat[i - 1]:
+            obv.append(obv[-1] - int(vol.iat[i]))
         else:
             obv.append(obv[-1])
     return pd.Series(obv, index=df.index)
 
 
+
 def slope(series: pd.Series) -> float:
-    x = np.arange(len(series))
-    if len(x) < 2:
+    s = series.dropna()
+    if len(s) < 2:
         return 0.0
-    m, _ = np.polyfit(x, series.values, 1)
-    return m
+    x = np.arange(len(s))
+    y = s.to_numpy(dtype=float)
+    try:
+        m, _ = np.polyfit(x, y, 1)
+    except Exception:
+        return 0.0
+    return float(m)
+
 
 
 def find_local_extrema(series: pd.Series, order: int = 5):
@@ -182,20 +207,29 @@ def simple_trend_state(df: pd.DataFrame):
 
 
 def ask_openai_summary(text_prompt: str) -> str:
-    api_key = os.environ.get('OPENAI_API_KEY') or st.secrets.get('OPENAI_API_KEY') if hasattr(st, 'secrets') else None
+    api_key = os.environ.get('OPENAI_API_KEY') or (st.secrets.get('OPENAI_API_KEY') if hasattr(st, 'secrets') else None)
     if not api_key:
         return '未检测到 OpenAI API Key，无法生成文字分析。如需启用，请将环境变量 OPENAI_API_KEY 设置到系统或通过 Streamlit secrets。'
     if openai is None:
         return 'openai 包未安装或不可用'
     try:
         openai.api_key = api_key
-        resp = openai.ChatCompletion.create(
-            model='gpt-3.5-turbo',
-            messages=[{"role": "user", "content": text_prompt}],
-            max_tokens=300,
-            temperature=0.4,
-        )
-        return resp['choices'][0]['message']['content'].strip()
+        # prefer ChatCompletion API when available
+        Chat = getattr(openai, 'ChatCompletion', None)
+        if Chat is not None and hasattr(Chat, 'create'):
+            resp = Chat.create(
+                model='gpt-3.5-turbo',
+                messages=[{"role": "user", "content": text_prompt}],
+                max_tokens=300,
+                temperature=0.4,
+            )
+            return resp['choices'][0]['message']['content'].strip()
+        # fallback to legacy Completion API
+        Completion = getattr(openai, 'Completion', None)
+        if Completion is not None and hasattr(Completion, 'create'):
+            resp = Completion.create(engine='text-davinci-003', prompt=text_prompt, max_tokens=300, temperature=0.4)
+            return resp['choices'][0]['text'].strip()
+        return 'openai 包当前版本不支持 ChatCompletion 或 Completion API'
     except Exception as e:
         return f'调用 OpenAI 失败：{e}'
 
